@@ -45,3 +45,7 @@ Drag to turn, scroll to zoom, right-drag to move; the lamp stays in the middle o
 - `src/paper.js` the same way on a folded sheet of paper
 - `src/field.js` drawing the marks (three.js, one shader)
 - `src/main.js` camera, changes, controls
+
+## License
+
+MIT, see [LICENSE](LICENSE).
