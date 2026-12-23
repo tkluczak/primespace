@@ -317,7 +317,7 @@ function resize() {
 function frame(now) {
   requestAnimationFrame(frame);
   stepRun(now);
-  if (controls.update()) dirty = true;
+  controls.update();
   if (!dirty) return; // nothing moved: the last picture stands
   dirty = false;
   camera.near = fit.radius / 500;
@@ -382,6 +382,8 @@ percent('lamp', (v) => { state.reach = v; })(state.reach);
 $('thread').addEventListener('change', (e) => { field.thread.visible = e.target.checked; dirty = true; });
 $('turn').addEventListener('change', (e) => { controls.autoRotate = e.target.checked; dirty = true; });
 $('reset').addEventListener('click', resetView);
+// Scrolling, pinching and keys move the camera between two frames, so ask to be told.
+controls.addEventListener('change', () => { dirty = true; });
 addEventListener('resize', resize);
 addEventListener('hashchange', () => { const l = byId(location.hash.slice(1)); if (l) goTo(l); });
 
