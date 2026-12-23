@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- The middle of the homepage's spiral: 1 in red, the primes 2, 3, 5 and 7 in amber.
+       Every edge is on a whole pixel at 16 and at 32px, so it is sharp in a browser tab. -->
+  <path fill="#0c0c0c" d="M0 0h32v32H0z"/>
+  <path fill="#fead01" d="M6 6h4v4H6zM22 6h4v4h-4zM22 14h4v4h-4zM6 22h4v4H6z"/>
+  <path fill="#707170" d="M14 6h4v4h-4zM6 14h4v4H6zM14 22h4v4h-4zM22 22h4v4h-4z"/>
+  <path fill="#e5332f" d="M14 14h4v4h-4z"/>
+</svg>
