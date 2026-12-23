@@ -29,6 +29,7 @@ On the landing page marks travel in straight lines, so the field caves in on 1 h
 - **Moving average** (default): `(1 - t) * start + t * target`, the plain mean halfway.
 - **Held at the mean**: goes to the plain mean, stays there for the middle half, then goes on to the target.
 - **Straight line**: the landing page's way, to compare with.
+- **Folded paper**: only between the Ulam square and the Sacks disc. The numbers are printed on a sheet that bends but does not stretch, so what the flat picture squeezes rises out of the plane as a cone with its tip at 1. Distances from 1 stay those of the square (`src/paper.js`).
 
 A change asked for while another is running starts from where the marks are.
 
@@ -41,5 +42,6 @@ Drag to turn, scroll to zoom, right-drag to move; the lamp stays in the middle o
 - `src/numbers.js` sieve, factors, noise
 - `src/layouts.js` the representations
 - `src/morph.js` the way between them
+- `src/paper.js` the same way on a folded sheet of paper
 - `src/field.js` drawing the marks (three.js, one shader)
 - `src/main.js` camera, changes, controls

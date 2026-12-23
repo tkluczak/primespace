@@ -5,6 +5,7 @@ import { makeField } from './field.js';
 import { LAYOUTS } from './layouts.js';
 import { makeMorph, PATHS } from './morph.js';
 import { factorize } from './numbers.js';
+import { makePaper } from './paper.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('space'), tag = $('tag'), tip = $('tip');
@@ -43,21 +44,25 @@ const state = {
   chosen: 0, // the number followed, or 0
   hovered: 0,
 };
-let field, morph, places = new Map();
+let field, morph, paper = null, places = new Map();
 let startFit, endFit, fit = { centre: new THREE.Vector3(), radius: 1 };
 let dirty = true, run = null;
 
 // ------------------------------------------------------------------ the field
 
-// The box around the places decides what the camera looks at and from how far.
+// The box around the places and the number 1, at the origin, decides what the
+// camera looks at and from how far.
 function measure(p) {
-  const box = new THREE.Box3().setFromArray(p), centre = box.getCenter(new THREE.Vector3());
-  let far = 0;
+  const box = new THREE.Box3().setFromArray(p).expandByPoint(new THREE.Vector3());
+  const centre = box.getCenter(new THREE.Vector3());
+  let far = centre.lengthSq();
   for (let i = 0; i < p.length; i += 3) {
     far = Math.max(far, (p[i] - centre.x) ** 2 + (p[i + 1] - centre.y) ** 2 + (p[i + 2] - centre.z) ** 2);
   }
   return { centre, radius: Math.sqrt(far) };
 }
+
+const between = (a, b, w) => ({ centre: a.centre.clone().lerp(b.centre, w), radius: a.radius + (b.radius - a.radius) * w });
 
 function placeOf(layout) {
   if (!places.has(layout.id)) {
@@ -66,6 +71,10 @@ function placeOf(layout) {
   }
   return places.get(layout.id);
 }
+
+// Between the square and the disc the marks can also be on a sheet of paper.
+const FOLDS = ['ulam-square', 'sacks-disc'];
+const foldable = () => state.from !== state.to && FOLDS.includes(state.from?.id) && FOLDS.includes(state.to.id);
 
 function setMorph(start, end) {
   morph = makeMorph(start.p, end.p);
@@ -78,6 +87,7 @@ function build() {
   if (field) { scene.remove(field.group); field.dispose(); }
   state.count = (2 * state.edge + 1) ** 3;
   places = new Map();
+  paper = null;
   field = makeField(state.count);
   field.uniforms.uPlain.value = plain;
   field.thread.visible = thread;
@@ -91,19 +101,31 @@ function build() {
   $('about').textContent = state.to.about(state.count);
 }
 
-// Puts the marks at progress t. The camera keeps its angle and its zoom, and
-// follows the middle and the size of the field.
+// Puts the marks at progress t and returns what the camera should follow.
+function placeMarks(t) {
+  if (state.path === 'paper' && foldable()) {
+    const [square, disc] = FOLDS.map((id) => placeOf(byId(id)));
+    paper ??= makePaper(square.p, disc.p);
+    const { rim, kept } = paper.at(state.to.id === FOLDS[0] ? t : 1 - t, field.positions);
+    field.paper(kept === 1 ? rim : null);
+    return between(disc.fit, measure(rim), kept);
+  }
+  morph.at(t, state.path, field.positions);
+  field.paper(null);
+  return between(startFit, endFit, PATHS[state.path].weight(t));
+}
+
+// Moves to progress t. The camera keeps its angle and its zoom, and follows
+// the middle and the size of the field.
 function setProgress(t) {
   state.t = t;
-  morph.at(t, state.path, field.positions);
+  const next = placeMarks(t);
   field.moved();
-  const w = t <= 0 ? 0 : t >= 1 ? 1 : PATHS[state.path].weight(t);
-  const centre = startFit.centre.clone().lerp(endFit.centre, w);
-  const radius = startFit.radius + (endFit.radius - startFit.radius) * w;
+  const { centre, radius } = next;
   const offset = camera.position.clone().sub(controls.target).multiplyScalar(radius / fit.radius);
   controls.target.sub(fit.centre).multiplyScalar(radius / fit.radius).add(centre);
   camera.position.copy(controls.target).add(offset);
-  fit = { centre, radius };
+  fit = next;
   $('scrub').value = Math.round(t * 1000);
   showFacts();
   dirty = true;
@@ -131,7 +153,7 @@ function goTo(layout) {
     return;
   }
   const end = placeOf(layout);
-  if (state.t >= 1) {
+  if (state.t >= 1 || state.from === state.to) {
     state.from = state.to;
     setMorph(placeOf(state.from), end);
   } else if (state.t <= 0 && state.from) {
@@ -174,6 +196,7 @@ function showNames() {
   $('scrub-to').textContent = to.name;
   document.querySelector('.scrub').classList.toggle('idle', from === to);
   $('scrub').disabled = from === to;
+  $('paper-note').hidden = state.path !== 'paper' || foldable();
   for (const b of $('layouts').children) b.setAttribute('aria-pressed', String(b.dataset.id === to.id));
 }
 
@@ -226,18 +249,19 @@ function onScreen(n, e = matrix.elements) {
 // The number under the pointer, or 0. The red mark is easier to hit than the others.
 function pick(px, py, reach) {
   const one = onScreen(1);
-  if (one && Math.hypot(one.x - px, one.y - py) < reach * 1.4) return 1;
+  if (one && Math.hypot(one.x - px, one.y - py) < reach * 1.4) return 1; // the tip of the cone: paper never covers it
   const plain = field.uniforms.uPlain.value > 0;
-  let best = 0, least = reach;
+  const found = [];
   for (let n = 2; n <= state.count; n++) {
     if (!plain && !field.prime[n]) continue;
     const s = onScreen(n);
     if (!s) continue;
     // Of marks behind each other, the front one; and a prime before its neighbours.
     const d = Math.hypot(s.x - px, s.y - py) + (3 * (s.away - controls.getDistance())) / fit.radius - (field.prime[n] ? 1.5 : 0);
-    if (d < least && Math.hypot(s.x - px, s.y - py) < reach) { least = d; best = n; }
+    if (d < reach && Math.hypot(s.x - px, s.y - py) < reach) found.push({ n, d });
   }
-  return best;
+  found.sort((a, b) => a.d - b.d);
+  return found.find(({ n }) => !field.covered(n, camera))?.n ?? 0;
 }
 
 let pointer = null, down = null;
@@ -326,7 +350,7 @@ for (const [id, { name }] of Object.entries(PATHS)) {
   const label = document.createElement('label'), input = document.createElement('input');
   label.className = 'check';
   Object.assign(input, { type: 'radio', name: 'path', value: id, checked: id === state.path });
-  input.addEventListener('change', () => { state.path = id; setProgress(state.t); });
+  input.addEventListener('change', () => { state.path = id; setProgress(state.t); showNames(); });
   label.append(input, ` ${name}`);
   $('paths').append(label);
 }

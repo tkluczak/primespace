@@ -3,8 +3,16 @@
 import * as THREE from 'three';
 import { makeNoise, primesUpTo } from './numbers.js';
 import { squareSpiral } from './layouts.js';
+import { STEPS } from './paper.js';
 
 const SEED = 2017;
+
+// How tall a mark is, in units, and at least, in CSS pixels: plain, prime, the number 1.
+const TALL = [0.21, 0.27, 0.36], LEAST = [2.4, 4.2, 10];
+// A mark faces the viewer, so on a tilted sheet half of it would be behind the
+// paper. It is drawn, and pointed at, as if this many of its heights nearer.
+const LIFT = 2;
+const glsl = (list) => `vec3(${list.map((v) => v.toFixed(2)).join()})[int(kind)]`;
 
 const vertexShader = /* glsl */ `
   attribute float kind;     // 0 plain, 1 prime, 2 the number 1
@@ -46,14 +54,14 @@ const vertexShader = /* glsl */ `
     vColor = one ? vec3(232.0, 72.0, 56.0) / 255.0
       : prime ? vec3(242.0, 179.0, 61.0) / 255.0
       : vec3(236.0, 233.0, 224.0) / 255.0;
-    float tall = one ? 0.36 : prime ? 0.27 : 0.21;
-    float least = one ? 10.0 : prime ? 4.2 : 2.4;
-    float high = clamp(tall * uFocal / away, least * uRatio, 90.0 * uRatio);
+    float high = clamp(${glsl(TALL)} * uFocal / away, ${glsl(LEAST)} * uRatio, 90.0 * uRatio);
     vHalf = 0.5 * high * vec2(one ? 0.37 : 0.36, 1.0);
     vHalf.x = max(vHalf.x, (prime ? 0.85 : 0.6) * uRatio);
     vSize = high + 2.0;
     gl_PointSize = vSize;
-    gl_Position = projectionMatrix * view;
+    // Nearer along the line of sight: the same place on the screen.
+    float lift = min(${LIFT.toFixed(1)} * high / uFocal, 0.5);
+    gl_Position = projectionMatrix * vec4(view.xyz * (1.0 - lift), 1.0);
   }
 `;
 
@@ -70,6 +78,42 @@ const fragmentShader = /* glsl */ `
     gl_FragColor = vec4(vColor, vAlpha * ink);
   }
 `;
+
+// The sheet the marks are printed on: dark paper, lit from the upper left.
+// Every line out from 1 is straight, so it is a fan of triangles around 1.
+function makeSheet() {
+  const surface = new THREE.CircleGeometry(1, STEPS), edge = new THREE.BufferGeometry();
+  const place = surface.attributes.position; // 1, then the rim
+  edge.setAttribute('position', place);
+  edge.setDrawRange(1, STEPS + 1);
+  const paper = new THREE.Mesh(surface, new THREE.ShaderMaterial({
+    side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3,
+    vertexShader: 'varying vec3 vAt; void main() { vec4 v = modelViewMatrix * vec4(position, 1.0); vAt = v.xyz; gl_Position = projectionMatrix * v; }',
+    fragmentShader: /* glsl */ `
+      varying vec3 vAt;
+      void main() {
+        vec3 n = normalize(cross(dFdx(vAt), dFdy(vAt)));
+        float light = pow(abs(dot(n, normalize(vec3(-0.55, 0.6, 0.6)))), 1.5);
+        gl_FragColor = vec4(mix(vec3(0.055, 0.06, 0.07), vec3(0.2, 0.205, 0.215), light), 1.0);
+      }`,
+  }));
+  const outline = new THREE.Line(edge, new THREE.LineBasicMaterial({ color: 0xb9bcc4, transparent: true, opacity: 0.55 }));
+  paper.frustumCulled = outline.frustumCulled = false;
+  const group = new THREE.Group();
+  group.add(paper, outline);
+  group.visible = false;
+  return {
+    group,
+    show(rim) {
+      place.array.set(rim, 3);
+      place.needsUpdate = true;
+      surface.boundingSphere = null; // worked out again when something is pointed at
+    },
+    // How far the paper is along a ray, or Infinity.
+    distance(ray) { return group.visible ? ray.intersectObject(paper)[0]?.distance ?? Infinity : Infinity; },
+    dispose() { surface.dispose(); edge.dispose(); paper.material.dispose(); outline.material.dispose(); },
+  };
+}
 
 export function makeField(count) {
   const prime = primesUpTo(count), noise = makeNoise(SEED);
@@ -110,14 +154,28 @@ export function makeField(count) {
   thread.renderOrder = 0;
   marks.renderOrder = 1;
 
+  const ray = new THREE.Raycaster(), at = new THREE.Vector3();
   const group = new THREE.Group();
-  group.add(thread, marks);
+  const sheet = makeSheet();
+  group.add(sheet.group, thread, marks);
   return {
     group, positions, uniforms, thread, prime,
     primes: amber.length,
     moved() { place.needsUpdate = true; },
+    // Shows the sheet with this rim, which then hides what is behind it; null takes it away.
+    paper(rim) {
+      sheet.group.visible = marks.material.depthTest = thread.material.depthTest = Boolean(rim);
+      if (rim) sheet.show(rim);
+    },
+    // Whether the sheet covers the number n for this camera.
+    covered(n, camera) {
+      const away = at.fromBufferAttribute(place, n - 1).distanceTo(camera.position), k = kind[n - 1];
+      ray.set(camera.position, at.sub(camera.position).normalize());
+      const lift = LIFT * Math.max(TALL[k], (LEAST[k] * uniforms.uRatio.value * away) / uniforms.uFocal.value);
+      return sheet.distance(ray) < away - lift;
+    },
     dispose() {
-      geometry.dispose(); path.dispose(); marks.material.dispose(); thread.material.dispose();
+      sheet.dispose(); geometry.dispose(); path.dispose(); marks.material.dispose(); thread.material.dispose();
     },
   };
 }

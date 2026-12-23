@@ -8,6 +8,7 @@
 // `weight(t)` is the target's share in that average, for progress t from 0 to 1:
 //   - blend: grows evenly, so the average is the plain mean halfway
 //   - hold:  goes to the plain mean, keeps it for the middle half, then leaves it
+//   - paper: a folded sheet where there is one (paper.js), otherwise as blend
 //   - line:  the landing page's straight line, to compare with
 
 const smooth = (t) => t * t * (3 - 2 * t);
@@ -17,6 +18,7 @@ export const PATHS = {
   blend: { name: 'Moving average', weight: (t) => t },
   hold: { name: 'Held at the mean', weight: (t) => (smooth(clamp01(4 * t)) + smooth(clamp01(4 * t - 3))) / 2 },
   line: { name: 'Straight line', weight: (t) => t },
+  paper: { name: 'Folded paper', weight: (t) => t },
 };
 
 // `from` and `to` are places as in layouts.js, with the number 1 at the origin.
